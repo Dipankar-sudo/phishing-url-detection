@@ -1,167 +1,379 @@
 import os
-import sys
+import re
+import math
 import joblib
-import pandas as pd
-
-
-# ============================================================
-# IMPORT FEATURE EXTRACTOR
-# ============================================================
-
-BACKEND_DIR = os.path.dirname(os.path.abspath(__file__))
-
-if BACKEND_DIR not in sys.path:
-    sys.path.append(BACKEND_DIR)
+import numpy as np
+from urllib.parse import urlparse
 
 from feature_extractor import extract_features
 
 
-# ============================================================
-# LOAD MODEL
-# ============================================================
-
-BASE_DIR = os.path.dirname(BACKEND_DIR)
-
-MODEL_PATH = os.path.join(
-    BASE_DIR,
-    "model",
-    "phishing_model.pkl"
+BASE_DIR = os.path.dirname(
+    os.path.dirname(os.path.abspath(__file__))
 )
 
-if not os.path.exists(MODEL_PATH):
-    raise FileNotFoundError(
-        f"Model not found at: {MODEL_PATH}"
+MODEL_DIR = os.path.join(BASE_DIR, "model")
+
+OLD_MODEL_PATH = os.path.join(
+    MODEL_DIR, "phishing_model.pkl"
+)
+
+LEXICAL_MODEL_PATH = os.path.join(
+    MODEL_DIR, "lexical_phishing_model.pkl"
+)
+
+
+# ---------------------------------------------------------
+# LOAD MODELS
+# ---------------------------------------------------------
+
+old_model = joblib.load(OLD_MODEL_PATH)
+
+lexical_package = joblib.load(
+    LEXICAL_MODEL_PATH
+)
+
+lexical_model = lexical_package["model"]
+
+LEXICAL_FEATURES = lexical_package["features"]
+
+
+# ---------------------------------------------------------
+# LEXICAL FEATURE EXTRACTION
+# ---------------------------------------------------------
+
+SUSPICIOUS_WORDS = [
+    "login",
+    "log-in",
+    "signin",
+    "sign-in",
+    "verify",
+    "verification",
+    "secure",
+    "security",
+    "account",
+    "update",
+    "confirm",
+    "confirmation",
+    "password",
+    "passwd",
+    "credential",
+    "wallet",
+    "bank",
+    "banking",
+    "payment",
+    "invoice",
+    "billing",
+    "recover",
+    "unlock",
+    "suspended",
+    "webscr",
+    "authenticate",
+    "authentication",
+    "gift",
+    "bonus",
+    "prize",
+    "free",
+    "claim",
+]
+
+
+def calculate_entropy(value):
+    if not value:
+        return 0.0
+
+    length = len(value)
+
+    frequencies = {
+        character: value.count(character)
+        for character in set(value)
+    }
+
+    entropy = 0.0
+
+    for count in frequencies.values():
+        probability = count / length
+        entropy -= probability * math.log2(probability)
+
+    return entropy
+
+
+def looks_like_ip(host):
+    if not host:
+        return 0
+
+    ipv4_pattern = (
+        r"^(25[0-5]|2[0-4]\d|"
+        r"1\d\d|[1-9]?\d)"
+        r"(\.(25[0-5]|2[0-4]\d|"
+        r"1\d\d|[1-9]?\d)){3}$"
     )
 
-model = joblib.load(MODEL_PATH)
-
-FEATURE_NAMES = list(model.feature_names_in_)
+    return int(bool(re.match(ipv4_pattern, host)))
 
 
-# ============================================================
-# PREDICT URL
-# ============================================================
+def lexical_features(url):
+    value = str(url).strip()
+
+    normalized = value
+
+    if not re.match(
+        r"^[a-zA-Z][a-zA-Z0-9+.-]*://",
+        normalized
+    ):
+        normalized = "http://" + normalized
+
+    parsed = urlparse(normalized)
+
+    host = parsed.hostname or ""
+    path = parsed.path or ""
+    query = parsed.query or ""
+
+    lowered = normalized.lower()
+
+    suspicious_count = sum(
+        1
+        for word in SUSPICIOUS_WORDS
+        if word in lowered
+    )
+
+    return {
+        "url_length": len(value),
+
+        "num_dots": value.count("."),
+
+        "has_https": int(
+            parsed.scheme.lower() == "https"
+        ),
+
+        "has_ip": looks_like_ip(host),
+
+        "num_subdirs": len(
+            [
+                part
+                for part in path.split("/")
+                if part
+            ]
+        ),
+
+        "num_params": len(
+            [
+                part
+                for part in query.split("&")
+                if part
+            ]
+        ),
+
+        "suspicious_words": suspicious_count,
+
+        "special_char_count": sum(
+            1
+            for character in value
+            if not character.isalnum()
+        ),
+
+        "digits_count": sum(
+            1
+            for character in value
+            if character.isdigit()
+        ),
+
+        "entropy": calculate_entropy(value),
+    }
+
+
+def get_probability(
+    model,
+    X,
+    positive_label
+):
+    probabilities = model.predict_proba(X)
+
+    classes = list(model.classes_)
+
+    if positive_label not in classes:
+        raise ValueError(
+            f"Expected label {positive_label} "
+            f"in model classes {classes}"
+        )
+
+    positive_index = classes.index(
+        positive_label
+    )
+
+    return float(
+        probabilities[0][positive_index]
+    )
+
+
+# ---------------------------------------------------------
+# MAIN PREDICTION
+# ---------------------------------------------------------
 
 def predict_url(url):
 
-    url = url.strip()
+    # -----------------------------------------------------
+    # EXISTING 30-FEATURE MODEL
+    # -----------------------------------------------------
 
-    if not url:
-        raise ValueError("URL cannot be empty.")
+    old_features = extract_features(url)
 
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
-
-    # --------------------------------------------------------
-    # Extract features
-    # --------------------------------------------------------
-
-    features = extract_features(url)
-
-    if len(features) != model.n_features_in_:
+    if len(old_features) != 30:
         raise ValueError(
-            f"Extractor produced {len(features)} features, "
-            f"but model expects {model.n_features_in_}."
+            "Expected 30 features from "
+            f"feature_extractor.py, got "
+            f"{len(old_features)}"
         )
 
-    # --------------------------------------------------------
-    # Create DataFrame using same feature names as training
-    # --------------------------------------------------------
+    old_X = np.array(
+        old_features
+    ).reshape(1, -1)
 
-    input_data = pd.DataFrame(
-        [features],
-        columns=FEATURE_NAMES
+    # Existing model:
+    # -1 = PHISHING
+    #  1 = LEGITIMATE
+
+    old_phishing_probability = get_probability(
+        old_model,
+        old_X,
+        -1
     )
 
-    # --------------------------------------------------------
-    # ML probabilities
-    # --------------------------------------------------------
-
-    probabilities = model.predict_proba(input_data)[0]
-
-    probability_map = dict(
-        zip(model.classes_, probabilities)
+    old_legitimate_probability = get_probability(
+        old_model,
+        old_X,
+        1
     )
+
+    # -----------------------------------------------------
+    # NEW LEXICAL MODEL
+    # -----------------------------------------------------
+
+    lexical = lexical_features(url)
+
+    lexical_X = np.array(
+        [
+            [
+                lexical[feature]
+                for feature in LEXICAL_FEATURES
+            ]
+        ]
+    )
+
+    # New model:
+    # 0 = LEGITIMATE
+    # 1 = PHISHING
+
+    lexical_phishing_probability = get_probability(
+        lexical_model,
+        lexical_X,
+        1
+    )
+
+    lexical_legitimate_probability = get_probability(
+        lexical_model,
+        lexical_X,
+        0
+    )
+
+    # -----------------------------------------------------
+    # ENSEMBLE
+    # -----------------------------------------------------
+
+    # The lexical model receives 60% weight.
+    # The existing 30-feature model receives 40%.
 
     phishing_probability = (
-        probability_map.get(-1, 0) * 100
+        0.60 * lexical_phishing_probability
+        + 0.40 * old_phishing_probability
     )
 
     legitimate_probability = (
-        probability_map.get(1, 0) * 100
+        0.60 * lexical_legitimate_probability
+        + 0.40 * old_legitimate_probability
     )
 
-    # ========================================================
-    # COUNT STRONG PHISHING INDICATORS
-    # ========================================================
+    # Normalize probabilities for numerical safety.
 
+    total = (
+        phishing_probability
+        + legitimate_probability
+    )
+
+    if total > 0:
+        phishing_probability /= total
+        legitimate_probability /= total
+
+    phishing_percent = (
+        phishing_probability * 100
+    )
+
+    legitimate_percent = (
+        legitimate_probability * 100
+    )
+
+    # -----------------------------------------------------
+    # URL WARNING INDICATORS
+    # -----------------------------------------------------
+
+    lexical_indicators = 0
+
+    lexical_indicators += lexical["has_ip"]
+
+    lexical_indicators += int(
+        lexical["has_https"] == 0
+    )
+
+    lexical_indicators += int(
+        lexical["suspicious_words"] >= 1
+    )
+
+    lexical_indicators += int(
+        lexical["num_subdirs"] >= 3
+    )
+
+    lexical_indicators += int(
+        lexical["num_params"] >= 2
+    )
+
+    lexical_indicators += int(
+        lexical["url_length"] >= 75
+    )
+
+    lexical_indicators += int(
+        lexical["digits_count"] >= 6
+    )
+
+    # -----------------------------------------------------
+    # FINAL THREE-LEVEL CLASSIFICATION
+    # -----------------------------------------------------
     #
-    # Feature positions:
+    # 60%+  -> PHISHING
+    # 40-59 -> SUSPICIOUS
+    # <40   -> LEGITIMATE
     #
-    # 0  = having_IP_Address
-    # 1  = URLURL_Length
-    # 2  = Shortining_Service
-    # 3  = having_At_Symbol
-    # 4  = double_slash_redirecting
-    # 5  = Prefix_Suffix
-    # 6  = having_Sub_Domain
-    # 7  = SSLfinal_State
-    # 11 = HTTPS_token
-    # 16 = Submitting_to_email
-    # 17 = Abnormal_URL
-    # 24 = DNSRecord
-    # 29 = Statistical_report
-    #
+    # Multiple strong structural warnings can still make
+    # a lower-probability URL suspicious.
 
-    strong_feature_indexes = [
-        0,
-        2,
-        3,
-        5,
-        6,
-        7,
-        11,
-        16,
-        17,
-        24,
-        29
-    ]
-
-    phishing_indicators = 0
-
-    for index in strong_feature_indexes:
-
-        if features[index] == -1:
-            phishing_indicators += 1
-
-
-    # ========================================================
-    # FINAL CLASSIFICATION
-    # ========================================================
-
-    #
-    # The ML model remains the main decision maker.
-    #
-    # Strong phishing indicators are used as additional
-    # evidence when the model is uncertain.
-    #
-
-    if phishing_probability >= 50:
+    if phishing_percent >= 60:
 
         status = "PHISHING"
 
     elif (
-        phishing_probability >= 35
-        and phishing_indicators >= 4
+        phishing_percent >= 40
+        and lexical_indicators >= 2
     ):
-
-        status = "PHISHING"
-
-    elif phishing_probability >= 25:
 
         status = "SUSPICIOUS"
 
-    elif phishing_indicators >= 4:
+    elif (
+        phishing_percent >= 40
+        and lexical_indicators < 2
+    ):
+
+        status = "SUSPICIOUS"
+
+    elif lexical_indicators >= 4:
 
         status = "SUSPICIOUS"
 
@@ -169,84 +381,34 @@ def predict_url(url):
 
         status = "LEGITIMATE"
 
-
     return {
-
         "url": url,
 
         "status": status,
 
-        "phishing_probability":
-            phishing_probability,
+        "phishing_probability": round(
+            phishing_percent,
+            2
+        ),
 
-        "legitimate_probability":
-            legitimate_probability,
+        "legitimate_probability": round(
+            legitimate_percent,
+            2
+        ),
 
-        "phishing_indicators":
-            phishing_indicators,
+        "model_details": {
+            "old_model_phishing": round(
+                old_phishing_probability * 100,
+                2
+            ),
 
-        "features":
-            features
+            "lexical_model_phishing": round(
+                lexical_phishing_probability * 100,
+                2
+            ),
+
+            "lexical_indicators": lexical_indicators,
+
+            "lexical_features": lexical,
+        }
     }
-
-
-# ============================================================
-# TERMINAL TEST
-# ============================================================
-
-if __name__ == "__main__":
-
-    print("\n========================================")
-    print("       PHISHING URL DETECTOR")
-    print("========================================")
-
-    url = input("\nEnter a URL: ")
-
-    try:
-
-        result = predict_url(url)
-
-        print("\n========================================")
-        print("              ANALYSIS")
-        print("========================================")
-
-        print("\nURL:")
-        print(result["url"])
-
-        print(
-            f"\nPhishing probability: "
-            f'{result["phishing_probability"]:.2f}%'
-        )
-
-        print(
-            f"Legitimate probability: "
-            f'{result["legitimate_probability"]:.2f}%'
-        )
-
-        print(
-            "\nStrong phishing indicators:",
-            result["phishing_indicators"]
-        )
-
-        print("\n========================================")
-        print("               RESULT")
-        print("========================================")
-
-        if result["status"] == "PHISHING":
-
-            print("\nPHISHING URL 🚨")
-
-        elif result["status"] == "SUSPICIOUS":
-
-            print("\nSUSPICIOUS URL ⚠️")
-
-        else:
-
-            print("\nLEGITIMATE URL ✅")
-
-        print("\n========================================")
-
-    except Exception as error:
-
-        print("\nERROR ❌")
-        print(error)
