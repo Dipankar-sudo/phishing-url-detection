@@ -11,8 +11,12 @@ from sklearn.metrics import (
     recall_score,
     f1_score,
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import StratifiedGroupKFold
 
+
+# =====================================================
+# PATHS
+# =====================================================
 
 BASE_DIR = os.path.dirname(
     os.path.dirname(os.path.abspath(__file__))
@@ -29,6 +33,10 @@ MODEL_PATH = os.path.join(
 )
 
 
+# =====================================================
+# FEATURES
+# =====================================================
+
 FEATURE_COLUMNS = [
     "url_length",
     "num_dots",
@@ -43,15 +51,25 @@ FEATURE_COLUMNS = [
 ]
 
 
+# =====================================================
+# LOAD DATASET
+# =====================================================
+
 def load_dataset():
-    print("\nLoading dataset...")
+
+    print("\nLoading lexical dataset...")
+
     df = pd.read_csv(DATASET_PATH)
 
     print(f"Original rows: {len(df):,}")
 
     required = ["url", "label"] + FEATURE_COLUMNS
 
-    missing = [column for column in required if column not in df.columns]
+    missing = [
+        column
+        for column in required
+        if column not in df.columns
+    ]
 
     if missing:
         raise ValueError(
@@ -60,39 +78,42 @@ def load_dataset():
 
     df = df[required].copy()
 
-    # Remove rows with missing model inputs.
-    df = df.dropna(subset=FEATURE_COLUMNS + ["label"])
+    df = df.dropna(
+        subset=FEATURE_COLUMNS + ["label"]
+    )
 
-    # Keep only the two expected labels:
-    # 0 = legitimate
-    # 1 = phishing
-    df = df[df["label"].isin([0, 1])].copy()
+    df = df[
+        df["label"].isin([0, 1])
+    ].copy()
 
-    # Remove duplicate URLs.
-    df = df.drop_duplicates(subset=["url"])
+    df = df.drop_duplicates(
+        subset=["url"]
+    )
 
     print(f"Rows after cleaning: {len(df):,}")
 
-    print("\nOriginal class distribution:")
+    print("\nClass distribution:")
     print(df["label"].value_counts().sort_index())
 
     return df
 
 
+# =====================================================
+# BALANCE DATASET
+# =====================================================
+
 def build_training_set(df):
-    """
-    The Kaggle dataset is extremely imbalanced:
-    roughly 159K phishing vs 820 legitimate.
 
-    We keep every legitimate URL and randomly sample a manageable
-    subset of phishing URLs. The classifier also uses balanced
-    class weights.
-    """
+    print("\nBalancing dataset...")
 
-    legitimate = df[df["label"] == 0].copy()
-    phishing = df[df["label"] == 1].copy()
+    legitimate = df[
+        df["label"] == 0
+    ].copy()
 
-    # Use up to 10 phishing URLs for every legitimate URL.
+    phishing = df[
+        df["label"] == 1
+    ].copy()
+
     target_phishing = min(
         len(phishing),
         len(legitimate) * 10
@@ -113,29 +134,111 @@ def build_training_set(df):
         random_state=42
     ).reset_index(drop=True)
 
-    print("\nTraining subset:")
-    print(f"Legitimate: {len(legitimate):,}")
-    print(f"Phishing used: {len(phishing_sample):,}")
+    print("\nTraining dataset:")
+
+    print(
+        f"Legitimate: {(balanced['label'] == 0).sum():,}"
+    )
+
+    print(
+        f"Phishing: {(balanced['label'] == 1).sum():,}"
+    )
+
     print(f"Total: {len(balanced):,}")
 
     return balanced
 
 
-def train():
-    os.makedirs(MODEL_DIR, exist_ok=True)
+# =====================================================
+# GROUP-BASED TRAIN TEST SPLIT
+# =====================================================
 
-    df = load_dataset()
-    df = build_training_set(df)
+def create_group_split(df):
 
     X = df[FEATURE_COLUMNS]
     y = df["label"]
 
-    X_train, X_test, y_train, y_test = train_test_split(
+    # Identical feature combinations receive
+    # the same group ID.
+
+    groups = pd.util.hash_pandas_object(
         X,
-        y,
-        test_size=0.20,
-        random_state=42,
-        stratify=y
+        index=False
+    )
+
+    splitter = StratifiedGroupKFold(
+        n_splits=5,
+        shuffle=True,
+        random_state=42
+    )
+
+    train_indices, test_indices = next(
+        splitter.split(
+            X,
+            y,
+            groups=groups
+        )
+    )
+
+    X_train = X.iloc[train_indices]
+    X_test = X.iloc[test_indices]
+
+    y_train = y.iloc[train_indices]
+    y_test = y.iloc[test_indices]
+
+    train_groups = set(
+        groups.iloc[train_indices]
+    )
+
+    test_groups = set(
+        groups.iloc[test_indices]
+    )
+
+    overlap = train_groups.intersection(
+        test_groups
+    )
+
+    if overlap:
+        raise ValueError(
+            "Data leakage detected: "
+            "identical feature groups overlap."
+        )
+
+    print("\nGROUP-BASED SPLIT")
+
+    print(f"Training rows: {len(X_train):,}")
+    print(f"Testing rows: {len(X_test):,}")
+
+    print(
+        f"Training groups: {len(train_groups):,}"
+    )
+
+    print(
+        f"Testing groups: {len(test_groups):,}"
+    )
+
+    print("Overlapping groups: 0")
+
+    return X_train, X_test, y_train, y_test
+
+
+# =====================================================
+# TRAIN RANDOM FOREST
+# =====================================================
+
+def train():
+
+    os.makedirs(
+        MODEL_DIR,
+        exist_ok=True
+    )
+
+    df = load_dataset()
+
+    df = build_training_set(df)
+
+    X_train, X_test, y_train, y_test = (
+        create_group_split(df)
     )
 
     print("\nTraining lexical Random Forest...")
@@ -151,11 +254,21 @@ def train():
         n_jobs=-1
     )
 
-    model.fit(X_train, y_train)
+    model.fit(
+        X_train,
+        y_train
+    )
+
+    # =================================================
+    # EVALUATION
+    # =================================================
 
     predictions = model.predict(X_test)
 
-    accuracy = accuracy_score(y_test, predictions)
+    accuracy = accuracy_score(
+        y_test,
+        predictions
+    )
 
     precision = precision_score(
         y_test,
@@ -179,7 +292,7 @@ def train():
     )
 
     print("\n" + "=" * 60)
-    print("LEXICAL MODEL RESULTS")
+    print("LEXICAL RANDOM FOREST RESULTS")
     print("=" * 60)
 
     print(f"Accuracy : {accuracy * 100:.2f}%")
@@ -187,44 +300,83 @@ def train():
     print(f"Recall   : {recall * 100:.2f}%")
     print(f"F1 Score : {f1 * 100:.2f}%")
 
-    print("\nClassification report:")
+    print("\nClassification Report:")
+
     print(
         classification_report(
             y_test,
             predictions,
-            target_names=["LEGITIMATE", "PHISHING"],
+            labels=[0, 1],
+            target_names=[
+                "LEGITIMATE",
+                "PHISHING"
+            ],
             zero_division=0
         )
     )
 
-    print("Confusion matrix:")
-    print(confusion_matrix(y_test, predictions))
+    print("Confusion Matrix:")
 
-    print("\nFeature importance:")
+    print(
+        confusion_matrix(
+            y_test,
+            predictions,
+            labels=[0, 1]
+        )
+    )
+
+    # =================================================
+    # FEATURE IMPORTANCE
+    # =================================================
+
+    print("\nFEATURE IMPORTANCE")
 
     importance = pd.Series(
         model.feature_importances_,
         index=FEATURE_COLUMNS
     ).sort_values(ascending=False)
 
-    print(importance.to_string())
+    print(
+        importance.to_string()
+    )
+
+    # =================================================
+    # SAVE MODEL
+    # =================================================
 
     package = {
         "model": model,
         "features": FEATURE_COLUMNS,
+
         "label_meaning": {
             0: "LEGITIMATE",
             1: "PHISHING"
-        }
+        },
+
+        "evaluation_split": (
+            "StratifiedGroupKFold"
+        ),
+
+        "n_estimators": 400
     }
 
-    joblib.dump(package, MODEL_PATH)
+    joblib.dump(
+        package,
+        MODEL_PATH
+    )
 
-    print("\nModel saved to:")
+    print("\n" + "=" * 60)
+    print("LEXICAL MODEL SAVED")
+    print("=" * 60)
+
     print(MODEL_PATH)
 
     print("\nTraining complete.")
 
+
+# =====================================================
+# MAIN
+# =====================================================
 
 if __name__ == "__main__":
     train()

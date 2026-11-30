@@ -79,3 +79,13 @@ Further development will include improving the dataset, model evaluation, fronte
 Disclaimer
 
 This project is developed for educational and research purposes.
+
+## Accounts and personal scan history
+
+The Flask API initializes a SQLite database at `backend/instance/urlshield.sqlite3` the first time it starts. User passwords are stored as Werkzeug password hashes. Authenticated scans, their original Random Forest model details, and all 30 extracted feature values are stored per account. Guest scans remain in browser storage.
+
+For local development, start Flask on `127.0.0.1:5000` and Vite on its default port. The Vite `/api` proxy keeps account requests and session cookies on the frontend origin. The development server creates a random session signing key in the ignored `backend/instance/session.key` file when `URLSHIELD_SECRET_KEY` is not set.
+
+For production, set a stable, private `URLSHIELD_SECRET_KEY` and `URLSHIELD_ENV=production`. Serve the frontend and proxy `/api` to Flask on the same site. Secure session cookies are enabled by default in production. If hosting the API on a separate origin, set `URLSHIELD_FRONTEND_ORIGINS` to the exact frontend origin and configure `URLSHIELD_COOKIE_SAMESITE=None` with HTTPS and `URLSHIELD_COOKIE_SECURE=1`.
+
+Available account endpoints include registration, login, logout, current session, dashboard summary, personal scan history, history deletion, and owner-checked PDF report data. Mutating requests require the session CSRF token in the `X-CSRF-Token` header.
