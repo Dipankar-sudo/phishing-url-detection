@@ -1,91 +1,185 @@
-# Phishing URL Detection System
+PhishGuard – AI-Assisted Phishing URL Detection System
 
-A machine learning based system that analyzes URLs and predicts whether a URL is legitimate, suspicious, or phishing.
+PhishGuard is a machine learning-based web application designed to identify and classify potentially malicious URLs. It uses a Random Forest classification model to distinguish between legitimate, suspicious, and phishing URLs.
 
-## Project Overview
+The system combines URL feature extraction, machine learning predictions, authentication, and feature-based explainability to help users assess potentially dangerous URLs.
 
-This project uses machine learning techniques to identify potentially malicious URLs.
+Project Overview
 
-The system extracts different features from a given URL and uses a trained Random Forest model to classify the URL.
+PhishGuard analyzes the characteristics of a submitted URL and processes the extracted features through a trained Random Forest model.
 
-## Features
+The application provides prediction results, probability scores, and indicators of suspicious URL characteristics to help users understand why a URL may be considered unsafe.
 
-- URL feature extraction
-- Machine learning based classification
-- Random Forest algorithm
-- Phishing probability
-- Legitimate probability
-- Three-level result:
-  - Legitimate
-  - Suspicious
-  - Phishing
+Key Features
 
-## Project Structure
+* URL Detection: Classifies URLs as Legitimate, Suspicious, or Phishing.
+* Random Forest Model: Uses a supervised machine learning classifier for URL classification.
+* Feature Extraction: Extracts URL-based characteristics such as URL length, IP address usage, special characters, domain information, and other suspicious patterns.
+* Explainable AI (XAI): Displays suspicious URL characteristics and feature-based indicators associated with predictions.
+* Probability Scores: Provides phishing and legitimate probability scores.
+* User Authentication: Includes an authentication system for user access.
+* PDF Reports: Supports generating PDF reports containing URL analysis and prediction results.
+* Web Interface: Provides a React-based frontend connected to a Flask backend.
 
-```text
+Technology Stack
+
+Frontend
+
+* React.js
+* JavaScript
+* HTML5
+* CSS3
+* Vite
+
+Backend
+
+* Python
+* Flask
+* Flask-CORS
+
+Machine Learning
+
+* Scikit-learn
+* Random Forest Classifier
+* Pandas
+* NumPy
+
+Feature Extraction
+
+* Regular Expressions
+* Python Socket
+* IP Address Processing
+* Requests
+* BeautifulSoup
+* WHOIS
+
+Development Tools
+
+* Visual Studio Code
+* Git
+* GitHub
+
+System Architecture
+
+The application follows a frontend-backend architecture.
+
+1. The user submits a URL through the React interface.
+2. The Flask backend receives the URL.
+3. The feature extraction module analyzes the URL and extracts relevant characteristics.
+4. The trained Random Forest model processes the extracted features.
+5. The system generates a classification result and probability scores.
+6. The XAI component displays relevant suspicious characteristics.
+7. The user can generate a PDF report containing the analysis results.
+
+Explainable AI (XAI)
+
+PhishGuard includes a feature-based explainability component to make classification results easier to understand.
+
+Instead of displaying only a prediction, the system identifies suspicious characteristics found during URL analysis.
+
+Examples include:
+
+* Unusually long URLs.
+* Suspicious URL structures.
+* IP address usage.
+* Abnormal domain characteristics.
+* Suspicious DNS-related indicators.
+
+These indicators provide additional context about the detected URL patterns.
+
+Project Structure
+
 phishing-url-detection/
 │
 ├── backend/
+│   ├── app.py
+│   ├── predict.py
 │   ├── feature_extractor.py
-│   └── predict.py
+│   └── test_auth.py
 │
 ├── dataset/
+│   ├── phishing_features.csv
+│   ├── phishing_features_corrected.csv
 │   └── PhishingData.csv
 │
 ├── frontend/
+│   ├── public/
+│   ├── src/
+│   ├── package.json
+│   └── vite.config.js
 │
 ├── model/
-│   ├── explore_dataset.py
-│   ├── train_model.py
-│   └── phishing_model.pkl
+│   └── trained model files
 │
 ├── .gitignore
 └── README.md
-Technologies Used
 
-* Python
-* Pandas
-* Scikit-learn
-* Joblib
-* Random Forest
-* React
-* Git & GitHub
+Installation and Setup
 
-How It Works
+1. Clone the Repository
 
-1. User enters a URL.
-2. The system extracts features from the URL.
-3. The extracted features are passed to the trained machine learning model.
-4. The Random Forest model calculates the probability of the URL being phishing or legitimate.
-5. The system displays the final classification.
+git clone https://github.com/Dipankar-sudo/phishing-url-detection.git
 
-Machine Learning Model
+2. Navigate to the Project
 
-The project currently uses a Random Forest classifier.
+cd phishing-url-detection
 
-The model is trained using URL-based features and produces two classes:
+3. Set Up the Backend
 
-* 1 → Legitimate
-* -1 → Phishing
+cd backend
 
-A probability-based threshold is then used to provide three levels of classification.
+Create a virtual environment:
 
-Current Status
+python -m venv venv
 
-The core URL feature extraction and machine learning prediction system has been implemented and tested.
+Activate it on Windows:
 
-Further development will include improving the dataset, model evaluation, frontend integration, and overall system performance.
+venv\Scripts\activate
 
-Disclaimer
+Install the backend dependencies using the project’s requirements file:
 
-This project is developed for educational and research purposes.
+pip install -r requirements.txt
 
-## Accounts and personal scan history
+Start the Flask server:
 
-The Flask API initializes a SQLite database at `backend/instance/urlshield.sqlite3` the first time it starts. User passwords are stored as Werkzeug password hashes. Authenticated scans, their original Random Forest model details, and all 30 extracted feature values are stored per account. Guest scans remain in browser storage.
+python app.py
 
-For local development, start Flask on `127.0.0.1:5000` and Vite on its default port. The Vite `/api` proxy keeps account requests and session cookies on the frontend origin. The development server creates a random session signing key in the ignored `backend/instance/session.key` file when `URLSHIELD_SECRET_KEY` is not set.
+4. Set Up the Frontend
 
-For production, set a stable, private `URLSHIELD_SECRET_KEY` and `URLSHIELD_ENV=production`. Serve the frontend and proxy `/api` to Flask on the same site. Secure session cookies are enabled by default in production. If hosting the API on a separate origin, set `URLSHIELD_FRONTEND_ORIGINS` to the exact frontend origin and configure `URLSHIELD_COOKIE_SAMESITE=None` with HTTPS and `URLSHIELD_COOKIE_SECURE=1`.
+Open another terminal:
 
-Available account endpoints include registration, login, logout, current session, dashboard summary, personal scan history, history deletion, and owner-checked PDF report data. Mutating requests require the session CSRF token in the `X-CSRF-Token` header.
+cd frontend
+
+Install dependencies:
+
+npm install
+
+Start the development server:
+
+npm run dev
+
+Open the local URL displayed by Vite in your browser.
+
+Project Objectives
+
+* Detect phishing URLs using machine learning.
+* Identify suspicious URL characteristics through feature extraction.
+* Provide understandable prediction indicators through XAI.
+* Present classification results and probability scores.
+* Generate PDF reports for URL analysis.
+* Provide a web-based interface with user authentication.
+
+Future Improvements
+
+* More detailed natural-language explanations of suspicious URL characteristics.
+* Improved detection accuracy through additional datasets and feature engineering.
+* Enhanced reporting and analysis capabilities.
+* Further improvements to the user interface and user experience.
+
+Author
+
+Dipankar Sudo
+
+GitHub: https://github.com/Dipankar-sudo
+
+Project: PhishGuard – AI-Assisted Phishing URL Detection System
